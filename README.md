@@ -24,7 +24,9 @@ Winamp-style MP3 player running on M5Stack Cardputer-Adv
 - ✅ **Winamp-style interface** - Classic retro look
 - ✅ **MP3 playback** from SD card
 - ✅ **ES8311 audio codec** support via M5Cardputer.Speaker
-- ✅ **File browser** - Navigate through MP3 files
+- ✅ **Yazi-style browser** - Parent, current-folder, and preview columns
+- ✅ **Pinyin search** - Open with `/` or `\`; match full pinyin or initials
+- ✅ **Chinese filenames** - UTF-8 folder and track names using M5GFX CJK font
 - ✅ **Volume control** - 5 levels (0-20)
 - ✅ **Brightness control** - 5 levels
 - ✅ **Battery indicator**
@@ -60,6 +62,8 @@ Install via Arduino Library Manager:
 | `A` | Play/Pause ▶️⏸️ |
 | `N` | Next track ⏭️ |
 | `P` | Previous track ⏮️ |
+| `F` | Open file browser 📁 |
+| `/` or `\` | Open browser search 🔎 |
 | `V` | Volume up 🔊 (cycles 5→10→15→20→5) |
 | `L` | Brightness control 💡 |
 | `B` | Random track 🎲 |
@@ -67,16 +71,22 @@ Install via Arduino Library Manager:
 | `;` | Scroll up in list |
 | `.` | Scroll down in list |
 
+The browser uses Yazi-style columns: parent directory, current directory, and
+preview. Use `j`/`k` (or `.`/`;`) to move, `l`/`ENTER` to open or play, and
+`h`/`BACKSPACE` to return to the parent. Press `/` or `\` to search by filename
+or pinyin; `gequ` and `gq` both match `歌曲.mp3`. Press `ENTER` to open the
+selected result, `/` to cancel search, and `F` to close the browser.
+
 ## 💾 SD Card Setup
 
 1. Format SD card as **FAT32**
-2. Copy MP3 files to root directory:
+2. Copy MP3 files to the root directory or subfolders:
 ```
 /
-├── song1.mp3
-├── song2.mp3
-├── song3.mp3
-└── ...
+├── 歌曲一.mp3
+└── Albums/
+    ├── song2.mp3
+    └── song3.mp3
 ```
 
 3. Insert SD card into Cardputer-Adv
@@ -136,7 +146,7 @@ Install via Arduino Library Manager:
 
 ### No sound?
 - Check SD card is inserted correctly
-- Verify MP3 files are in root directory
+- Open the file browser with `F` and select an MP3
 - Check volume level (press `V` to increase)
 
 ### SD card not detected?
@@ -150,8 +160,8 @@ Install via Arduino Library Manager:
 
 ### Files not showing?
 - Only `.mp3` files are scanned
-- Files must be in root directory (not in subfolders)
-- Maximum 100 files supported
+- Navigate subfolders with `F`, `ENTER`, and `BACKSPACE`
+- Maximum 100 MP3 files supported
 
 ## 📚 Based On
 
@@ -163,6 +173,13 @@ Install via Arduino Library Manager:
 Same as original M5Mp3 project.
 
 ## 📋 Changelog
+
+### Unreleased
+- **Added:** Yazi-style three-column SD-card file manager
+- **Added:** Pinyin search by full spelling or initials via `/` and `\`
+- **Added:** Chinese UTF-8 filename and folder rendering
+- **Changed:** Rotated the display 90° clockwise from the previous orientation
+- **Fixed:** Corrected list wraparound for `;` and `.` controls
 
 ### v1.1.0 (2026-03-01)
 - **Fixed:** Compilation error with ESP8266Audio 2.x (`driver/i2s_std.h` missing)
@@ -180,7 +197,6 @@ Same as original M5Mp3 project.
 
 ## 🎯 Future Improvements
 
-- [ ] Support for subdirectories
 - [ ] WAV file support
 - [ ] ID3 tag display (artist, title)
 - [ ] Playlist support

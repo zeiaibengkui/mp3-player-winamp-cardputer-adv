@@ -89,6 +89,18 @@ M5Cardputer.Power.getBatteryVoltage()  // Proper API
 **Original:** All files  
 **New:** Only `.mp3` files
 
+### 8. Yazi-Style SD-Card Browser
+
+**Added:** A dedicated browser opened with `F`
+
+- Shows parent directory, current directory, and selected-item preview columns
+- Uses `h/j/k/l` or `BACKSPACE`/`;`/`.` and `ENTER` for navigation
+- Searches filenames, full pinyin, and pinyin initials via `/` or `\`
+- Preserves full file paths during recursive MP3 discovery
+- Renders Chinese folder and filename characters with `fonts::efontCN_10`
+- Uses UTF-8-safe width truncation to keep text inside the Winamp layout
+- Generates `pinyin_data.h` from `tools/generate_pinyin_data.py`
+
 ## ✅ Preserved Features
 
 - ✅ Winamp-style interface (100% preserved)
@@ -140,7 +152,7 @@ M5Cardputer.Power.getBatteryVoltage()  // Proper API
 
 3. **File Limit:**
    - Maximum 100 files (same as original)
-   - Root directory only
+   - Folders are browsable; the playlist remains capped at 100 MP3s
 
 ## 🎯 Future Enhancements
 

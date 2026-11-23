@@ -8,7 +8,7 @@
   - [ ] ESP8266Audio
 - [ ] M5Cardputer
 - [ ] SD card formatted as FAT32
-- [ ] MP3 files copied to SD card root
+- [ ] MP3 files copied to the SD card root and at least one subfolder, including a Chinese filename
 - [ ] SD card inserted into Cardputer-Adv
 
 ## 🔍 Step-by-Step Testing
@@ -69,7 +69,7 @@
 - Check card insertion
 
 **If "No MP3 files":**
-- Ensure files are in root directory
+- Check both the root directory and subfolders
 - Check file extensions (.mp3, not .MP3)
 - Maximum 100 files
 
@@ -102,14 +102,31 @@ Test each key:
 | **A** | Play/Pause toggles |
 | **N** | Next track |
 | **P** | Previous track |
+| **F** | Opens the file browser |
 | **V** | Volume increases (5→10→15→20→5) |
 | **L** | Brightness changes (5 levels) |
 | **B** | Random track |
 | **ENTER** | Track restarts |
-| **;** | Scroll list up |
-| **.** | Scroll list down |
+| **j** or **.** | Move browser selection down |
+| **k** or **;** | Move browser selection up |
+| **h** or **BACKSPACE** | Return to the parent folder |
+| **l** or **ENTER** | Open folder or play selection |
+| **/** or **\\** | Start filename/pinyin search |
 
-### Step 7: Visual Elements
+### Step 7: File Browser
+
+1. Press **F** to open the browser.
+2. Verify the parent, current-directory, and preview columns are visible.
+3. Verify folders use a `/` prefix and the preview updates as selection moves.
+4. Use **j/k** to move, then open a folder with **l** or **ENTER**.
+5. Verify the browser closes and the selected track starts playing.
+6. Verify **h** and **BACKSPACE** return to the parent directory.
+7. Press **/** or **\\**, enter `gequ` or `gq`, and verify `歌曲.mp3` is found.
+8. Press **ENTER** to open the result and **/** to cancel an active search.
+9. Verify Chinese names render correctly and the display is in landscape.
+10. Press **F** while the browser is open and verify the player view returns.
+
+### Step 8: Visual Elements
 
 Check display:
 
@@ -147,7 +164,7 @@ Check display:
 ### Issue: "No MP3 files found"
 
 **Solution:**
-1. Ensure files are in root directory (not in subfolders)
+1. Check the SD-card root and all subfolders with the file browser
 2. Check file extensions (.mp3)
 3. Maximum 100 files supported
 4. File names without special characters

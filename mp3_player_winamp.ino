@@ -43,6 +43,7 @@
 #include <AudioGeneratorMP3.h>
 
 #include "font.h"
+#include "pinyin_data.h"
 
 M5Canvas sprite(&M5Cardputer.Display);
 M5Canvas spr(&M5Cardputer.Display);
@@ -143,16 +144,212 @@ unsigned long trackStartTime = 0;
 unsigned long trackElapsedSeconds = 0;
 
 #define MAX_FILES 100
+#define MAX_BROWSER_ENTRIES 100
+#define BROWSER_ROWS 8
+
+struct BrowserEntry {
+    String name;
+    String path;
+    bool isDirectory;
+    String searchText;
+    String pinyin;
+    String initials;
+};
 
 // Array to store file names
 String audioFiles[MAX_FILES];
 int fileCount = 0;
+
+// SD-card file browser state
+bool browserOpen = false;
+bool browserSearchActive = false;
+String browserDirectory = "/";
+String browserSearchQuery;
+BrowserEntry browserEntries[MAX_BROWSER_ENTRIES];
+BrowserEntry browserResults[MAX_BROWSER_ENTRIES];
+BrowserEntry parentEntries[MAX_BROWSER_ENTRIES];
+int browserCount = 0;
+int browserIndex = 0;
+int browserResultCount = 0;
+int parentCount = 0;
+String browserPreviewLines[4];
+int browserPreviewLineCount = 0;
 
 // ESP8266Audio objects
 AudioFileSourceSD* audioFile = nullptr;
 AudioFileSourceID3* audioId3 = nullptr;
 AudioGeneratorMP3* audioMp3 = nullptr;
 AudioOutputM5CardputerSpeaker* audioOut = nullptr;
+
+void Task_TFT(void *pvParameters);
+void Task_Audio(void *pvParameters);
+void listFiles(fs::FS &fs, const char *dirname, uint8_t levels);
+
+String baseName(const String& rawPath) {
+    int slash = rawPath.lastIndexOf('/');
+    return slash >= 0 ? rawPath.substring(slash + 1) : rawPath;
+}
+
+String joinPath(const String& directory, const String& name) {
+    if (directory.length() == 0 || directory == "/") {
+        return "/" + name;
+    }
+    return directory.endsWith("/") ? directory + name : directory + "/" + name;
+}
+
+String parentPath(const String& path) {
+    if (path.length() <= 1) {
+        return "/";
+    }
+    int slash = path.lastIndexOf('/');
+    return slash <= 0 ? "/" : path.substring(0, slash);
+}
+
+int findAudioFile(const String& path) {
+    for (int i = 0; i < fileCount; i++) {
+        if (audioFiles[i] == path) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int utf8SequenceLength(uint8_t leadByte) {
+    if ((leadByte & 0x80) == 0) return 1;
+    if ((leadByte & 0xE0) == 0xC0) return 2;
+    if ((leadByte & 0xF0) == 0xE0) return 3;
+    if ((leadByte & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+String truncateTextToWidth(const String& text, int maxWidth) {
+    if (sprite.textWidth(text) <= maxWidth) {
+        return text;
+    }
+
+    String visible;
+    int index = 0;
+    while (index < text.length()) {
+        int charLength = utf8SequenceLength(static_cast<uint8_t>(text[index]));
+        if (index + charLength > text.length()) {
+            break;
+        }
+
+        bool validSequence = true;
+        for (int i = 1; i < charLength; i++) {
+            if ((static_cast<uint8_t>(text[index + i]) & 0xC0) != 0x80) {
+                validSequence = false;
+                break;
+            }
+        }
+        if (!validSequence) {
+            break;
+        }
+
+        String candidate = visible + text.substring(index, index + charLength);
+        if (sprite.textWidth(candidate + "...") > maxWidth) {
+            break;
+        }
+        visible = candidate;
+        index += charLength;
+    }
+    return visible + "...";
+}
+
+uint32_t decodeUtf8Codepoint(const String& text, int index, int& charLength) {
+    uint8_t leadByte = static_cast<uint8_t>(text[index]);
+    charLength = utf8SequenceLength(leadByte);
+
+    if (charLength == 1) {
+        return leadByte;
+    }
+    if (index + charLength > text.length()) {
+        charLength = 1;
+        return leadByte;
+    }
+
+    uint32_t codepoint = leadByte & ((1 << (7 - charLength)) - 1);
+    for (int offset = 1; offset < charLength; offset++) {
+        uint8_t continuation = static_cast<uint8_t>(text[index + offset]);
+        if ((continuation & 0xC0) != 0x80) {
+            charLength = 1;
+            return leadByte;
+        }
+        codepoint = (codepoint << 6) | (continuation & 0x3F);
+    }
+    return codepoint;
+}
+
+const char* pinyinForCodepoint(uint32_t codepoint) {
+    int low = 0;
+    int high = sizeof(PINYIN_RECORDS) / sizeof(PINYIN_RECORDS[0]) - 1;
+    while (low <= high) {
+        int middle = (low + high) / 2;
+        if (PINYIN_RECORDS[middle].codepoint == codepoint) {
+            return PINYIN_SYLLABLES[PINYIN_RECORDS[middle].syllableIndex];
+        }
+        if (PINYIN_RECORDS[middle].codepoint < codepoint) {
+            low = middle + 1;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return nullptr;
+}
+
+void populateSearchKeys(BrowserEntry& entry) {
+    entry.searchText = "";
+    entry.pinyin = "";
+    entry.initials = "";
+
+    int index = 0;
+    while (index < entry.name.length()) {
+        int charLength = 0;
+        uint32_t codepoint = decodeUtf8Codepoint(entry.name, index, charLength);
+        if (codepoint < 0x80) {
+            char value = static_cast<char>(tolower(static_cast<int>(codepoint)));
+            if (isalnum(static_cast<int>(codepoint))) {
+                entry.searchText += value;
+            }
+        } else {
+            entry.searchText += entry.name.substring(index, index + charLength);
+            const char* syllable = pinyinForCodepoint(codepoint);
+            if (syllable && syllable[0]) {
+                entry.pinyin += syllable;
+                entry.initials += syllable[0];
+            }
+        }
+        index += charLength;
+    }
+}
+
+String normalizeSearchQuery(const String& query) {
+    String normalized;
+    int index = 0;
+    while (index < query.length()) {
+        int charLength = 0;
+        uint32_t codepoint = decodeUtf8Codepoint(query, index, charLength);
+        if (codepoint < 0x80) {
+            if (isalnum(static_cast<int>(codepoint))) {
+                normalized += static_cast<char>(tolower(static_cast<int>(codepoint)));
+            }
+        } else {
+            normalized += query.substring(index, index + charLength);
+        }
+        index += charLength;
+    }
+    return normalized;
+}
+
+String formatFileSize(size_t size) {
+    if (size >= 1024 * 1024) {
+        return String(size / (1024.0 * 1024.0), 1) + " MB";
+    }
+    if (size >= 1024) {
+        return String(size / 1024.0, 1) + " KB";
+    }
+    return String(size) + " B";
+}
 
 void resetClock() {
     trackStartTime = millis();
@@ -171,6 +368,335 @@ String getTimeString() {
     return String(timeStr);
 }
 
+void sortBrowserEntries(BrowserEntry* entries, int count) {
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            bool swap = false;
+            if (entries[i].isDirectory != entries[j].isDirectory) {
+                swap = entries[j].isDirectory;
+            } else {
+                swap = entries[i].searchText > entries[j].searchText;
+            }
+
+            if (swap) {
+                BrowserEntry temp = entries[i];
+                entries[i] = entries[j];
+                entries[j] = temp;
+            }
+        }
+    }
+}
+
+int loadDirectory(const String& directoryPath, BrowserEntry* entries) {
+    int count = 0;
+    File directory = SD.open(directoryPath.c_str());
+    if (!directory) {
+        return 0;
+    }
+
+    File file = directory.openNextFile();
+    while (file && count < MAX_BROWSER_ENTRIES) {
+        String name = baseName(String(file.name()));
+        String lowerName = name;
+        lowerName.toLowerCase();
+        bool isDirectory = file.isDirectory();
+
+        if (name.length() > 0 && name[0] != '.' &&
+            (isDirectory || lowerName.endsWith(".mp3"))) {
+            entries[count].name = name;
+            entries[count].path = joinPath(directoryPath, name);
+            entries[count].isDirectory = isDirectory;
+            populateSearchKeys(entries[count]);
+            count++;
+        }
+        file = directory.openNextFile();
+    }
+    directory.close();
+    sortBrowserEntries(entries, count);
+    return count;
+}
+
+BrowserEntry* currentBrowserEntry() {
+    if (browserSearchActive) {
+        return browserResultCount > 0 ? &browserResults[browserIndex] : nullptr;
+    }
+    return browserCount > 0 ? &browserEntries[browserIndex] : nullptr;
+}
+
+int currentBrowserEntryCount() {
+    return browserSearchActive ? browserResultCount : browserCount;
+}
+
+void refreshBrowserPreview() {
+    browserPreviewLineCount = 0;
+    BrowserEntry* entry = currentBrowserEntry();
+    if (!entry) {
+        return;
+    }
+
+    if (entry->isDirectory) {
+        browserPreviewLines[browserPreviewLineCount++] = "DIRECTORY";
+        File directory = SD.open(entry->path.c_str());
+        if (directory) {
+            File child = directory.openNextFile();
+            while (child && browserPreviewLineCount < 4) {
+                String childName = baseName(String(child.name()));
+                if (childName.length() > 0 && childName[0] != '.') {
+                    browserPreviewLines[browserPreviewLineCount++] =
+                        String(child.isDirectory() ? "/ " : "  ") + childName;
+                }
+                child = directory.openNextFile();
+            }
+            directory.close();
+        }
+    } else {
+        browserPreviewLines[browserPreviewLineCount++] = "MP3 FILE";
+        File file = SD.open(entry->path.c_str());
+        if (file) {
+            browserPreviewLines[browserPreviewLineCount++] = formatFileSize(file.size());
+            file.close();
+        }
+    }
+}
+
+void filterBrowserResults() {
+    String normalizedQuery = normalizeSearchQuery(browserSearchQuery);
+    browserResultCount = 0;
+    for (int i = 0; i < browserCount; i++) {
+        BrowserEntry& entry = browserEntries[i];
+        bool matches = normalizedQuery.length() == 0 ||
+                       entry.searchText.indexOf(normalizedQuery) >= 0 ||
+                       entry.pinyin.indexOf(normalizedQuery) >= 0 ||
+                       entry.initials.indexOf(normalizedQuery) >= 0;
+        if (matches) {
+            browserResults[browserResultCount++] = entry;
+        }
+    }
+    if (browserIndex >= browserResultCount) {
+        browserIndex = browserResultCount > 0 ? browserResultCount - 1 : 0;
+    }
+    refreshBrowserPreview();
+}
+
+void beginBrowserSearch() {
+    browserSearchActive = true;
+    browserSearchQuery = "";
+    browserIndex = 0;
+    filterBrowserResults();
+}
+
+void endBrowserSearch() {
+    browserSearchActive = false;
+    browserSearchQuery = "";
+    browserResultCount = 0;
+    if (browserIndex >= browserCount) {
+        browserIndex = browserCount > 0 ? browserCount - 1 : 0;
+    }
+    refreshBrowserPreview();
+}
+
+void appendBrowserSearchText(char value) {
+    if (value < 32 || value > 126) {
+        return;
+    }
+    browserSearchQuery += value;
+    browserIndex = 0;
+    filterBrowserResults();
+}
+
+void eraseBrowserSearchCharacter() {
+    if (browserSearchQuery.length() == 0) {
+        endBrowserSearch();
+        return;
+    }
+
+    int index = browserSearchQuery.length() - 1;
+    while (index > 0 &&
+           (static_cast<uint8_t>(browserSearchQuery[index]) & 0xC0) == 0x80) {
+        index--;
+    }
+    browserSearchQuery.remove(index);
+    browserIndex = 0;
+    filterBrowserResults();
+}
+
+void refreshBrowser() {
+    File directory = SD.open(browserDirectory.c_str());
+    if (!directory || !directory.isDirectory()) {
+        if (directory) {
+            directory.close();
+        }
+        browserDirectory = "/";
+    } else {
+        directory.close();
+    }
+
+    browserCount = loadDirectory(browserDirectory, browserEntries);
+    parentCount = browserDirectory == "/" ? 0 :
+                  loadDirectory(parentPath(browserDirectory), parentEntries);
+
+    if (browserIndex >= browserCount) {
+        browserIndex = browserCount > 0 ? browserCount - 1 : 0;
+    }
+    browserResultCount = 0;
+    browserSearchActive = false;
+    browserSearchQuery = "";
+    refreshBrowserPreview();
+}
+
+void moveBrowserSelection(int delta) {
+    int count = currentBrowserEntryCount();
+    if (count == 0) {
+        return;
+    }
+    browserIndex = (browserIndex + delta + count) % count;
+    refreshBrowserPreview();
+}
+
+void navigateToParentDirectory() {
+    if (browserDirectory == "/") {
+        return;
+    }
+    browserDirectory = parentPath(browserDirectory);
+    browserIndex = 0;
+    refreshBrowser();
+}
+
+void openSelectedBrowserEntry() {
+    BrowserEntry* selected = currentBrowserEntry();
+    if (!selected) {
+        return;
+    }
+
+    BrowserEntry entry = *selected;
+    if (entry.isDirectory) {
+        browserDirectory = entry.path;
+        browserIndex = 0;
+        browserSearchActive = false;
+        browserSearchQuery = "";
+        refreshBrowser();
+        return;
+    }
+
+    int selectedFile = findAudioFile(entry.path);
+    if (selectedFile < 0 && fileCount < MAX_FILES) {
+        audioFiles[fileCount] = entry.path;
+        selectedFile = fileCount++;
+    }
+    if (selectedFile < 0) {
+        Serial.println("Playlist is full");
+        return;
+    }
+
+    resetClock();
+    n = selectedFile;
+    stoped = false;
+    isPlaying = false;
+    textPos = 90;
+    nextS = true;
+    browserOpen = false;
+    browserSearchActive = false;
+    browserSearchQuery = "";
+    Serial.print("Selected: ");
+    Serial.println(entry.path);
+}
+
+int findSelectedParentEntry() {
+    String currentName = baseName(browserDirectory);
+    for (int i = 0; i < parentCount; i++) {
+        if (parentEntries[i].isDirectory && parentEntries[i].name == currentName) {
+            return i;
+        }
+    }
+    return parentCount > 0 ? 0 : -1;
+}
+
+void drawBrowserColumn(BrowserEntry* entries, int count, int selectedIndex,
+                       int x, int width, const char* title, bool active) {
+    sprite.setTextFont(0);
+    sprite.setTextColor(active ? GREEN : grays[8], BLACK);
+    sprite.drawString(title, x + 2, 14);
+
+    if (count == 0) {
+        sprite.setFont(&fonts::efontCN_10);
+        sprite.setTextColor(grays[8], BLACK);
+        sprite.drawString("EMPTY", x + 3, 28);
+        sprite.setFont(nullptr);
+        return;
+    }
+
+    int firstRow = selectedIndex >= BROWSER_ROWS ? selectedIndex - BROWSER_ROWS + 1 : 0;
+    for (int row = 0; row < BROWSER_ROWS && firstRow + row < count; row++) {
+        int index = firstRow + row;
+        int y = 25 + row * 11;
+        bool selected = index == selectedIndex;
+        if (selected) {
+            sprite.fillRect(x + 1, y - 1, width - 2, 10,
+                            active ? grays[4] : grays[7]);
+        }
+
+        String label = String(entries[index].isDirectory ? "/ " : "  ") + entries[index].name;
+        sprite.setFont(&fonts::efontCN_10);
+        label = truncateTextToWidth(label, width - 5);
+        sprite.setTextColor(selected ? BLACK :
+                            (entries[index].isDirectory ? YELLOW : GREEN),
+                            selected ? (active ? grays[4] : grays[7]) : BLACK);
+        sprite.drawString(label, x + 2, y);
+        sprite.setFont(nullptr);
+    }
+}
+
+void drawBrowser() {
+    sprite.fillScreen(BLACK);
+    sprite.setTextDatum(0);
+
+    sprite.setFont(&fonts::efontCN_10);
+    String header = browserSearchActive ? String("/") + browserSearchQuery : browserDirectory;
+    header = truncateTextToWidth(header, 232);
+    sprite.setTextColor(browserSearchActive ? YELLOW : WHITE, BLACK);
+    sprite.drawString(header, 4, 0);
+    sprite.setFont(nullptr);
+
+    sprite.drawFastHLine(0, 12, 240, grays[5]);
+    sprite.drawFastVLine(54, 12, 106, grays[5]);
+    sprite.drawFastVLine(160, 12, 106, grays[5]);
+
+    drawBrowserColumn(parentEntries, parentCount, findSelectedParentEntry(),
+                      0, 53, "PARENT", false);
+    drawBrowserColumn(browserSearchActive ? browserResults : browserEntries,
+                      currentBrowserEntryCount(), browserIndex, 55, 104,
+                      browserSearchActive ? "RESULTS" : "FILES", true);
+
+    sprite.setTextFont(0);
+    sprite.setTextColor(GREEN, BLACK);
+    sprite.drawString("PREVIEW", 162, 14);
+    BrowserEntry* selected = currentBrowserEntry();
+    sprite.setFont(&fonts::efontCN_10);
+    if (selected) {
+        sprite.setTextColor(WHITE, BLACK);
+        sprite.drawString(truncateTextToWidth(selected->name, 74), 162, 25);
+        for (int i = 0; i < browserPreviewLineCount; i++) {
+            sprite.setTextColor(i == 0 ? YELLOW : grays[8], BLACK);
+            sprite.drawString(truncateTextToWidth(browserPreviewLines[i], 74),
+                              162, 37 + i * 11);
+        }
+    } else {
+        sprite.setTextColor(grays[8], BLACK);
+        sprite.drawString("NO MATCH", 162, 28);
+    }
+    sprite.setFont(nullptr);
+
+    sprite.drawFastHLine(0, 120, 240, grays[5]);
+    sprite.setTextFont(0);
+    sprite.setTextColor(grays[8], BLACK);
+    if (browserSearchActive) {
+        sprite.drawString("TYPE  BS DELETE  ENT OPEN  / CANCEL", 8, 124);
+    } else {
+        sprite.drawString("H J K L  / SEARCH  F CLOSE", 26, 124);
+    }
+    sprite.pushSprite(0, 0);
+}
+
 void setup() {
     Serial.begin(115200);
     Serial.println("M5Mp3 Winamp Player for Cardputer-Adv");
@@ -181,7 +707,7 @@ void setup() {
     // Initialize M5Cardputer
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
-    M5Cardputer.Display.setRotation(1);
+    M5Cardputer.Display.setRotation(0);
     M5Cardputer.Display.setBrightness(brightness[bri]);
     
     sprite.createSprite(240, 135);
@@ -243,6 +769,11 @@ void loop() {
 }
 
 void draw() {
+    if (browserOpen) {
+        drawBrowser();
+        return;
+    }
+
     if (graphSpeed == 0) {
         gray = grays[15];
         light = grays[11];
@@ -318,7 +849,7 @@ void draw() {
                 sprite.fillRect(172 + (i * 4), 50 - j * 3, 3, 2, grays[4]);
         }
         
-        sprite.setTextFont(0);
+        sprite.setFont(&fonts::efontCN_10);
         sprite.setTextDatum(0);
 
         if (n < 5) {
@@ -326,7 +857,8 @@ void draw() {
                 if (i == n) sprite.setTextColor(WHITE, BLACK); 
                 else sprite.setTextColor(GREEN, BLACK); 
                 if (i < fileCount)
-                    sprite.drawString(audioFiles[i].substring(1, 20), 8, 10 + (i * 12));
+                    sprite.drawString(truncateTextToWidth(baseName(audioFiles[i]), 122),
+                                      8, 10 + (i * 12));
             }
         }
 
@@ -336,11 +868,13 @@ void draw() {
                 if (i == n) sprite.setTextColor(WHITE, BLACK); 
                 else sprite.setTextColor(GREEN, BLACK); 
                 if (i < fileCount)
-                    sprite.drawString(audioFiles[i].substring(1, 20), 8, 10 + (yos * 12));
+                    sprite.drawString(truncateTextToWidth(baseName(audioFiles[i]), 122),
+                                      8, 10 + (yos * 12));
                 yos++;
             }
         }
 
+        sprite.setFont(nullptr);
         sprite.setTextColor(grays[1], gray);
         sprite.drawString("WINAMP", 150, 4);
         sprite.setTextColor(grays[2], gray);
@@ -398,9 +932,10 @@ void draw() {
         sprite.drawString("<<", 180, 103); 
         
         spr.fillSprite(BLACK);
+        spr.setFont(&fonts::efontCN_10);
         spr.setTextColor(GREEN, BLACK);
         if (!stoped && n < fileCount)  
-            spr.drawString(audioFiles[n].substring(1, audioFiles[n].length()), textPos, 4);
+            spr.drawString(baseName(audioFiles[n]), textPos, 2);
         textPos = textPos - 2; 
         if (textPos < -300) textPos = 90;
         spr.pushSprite(&sprite, 148, 59);
@@ -417,63 +952,87 @@ void Task_TFT(void *pvParameters) {
         
         // Check for key press events
         if (M5Cardputer.Keyboard.isChange()) {
-            if (M5Cardputer.Keyboard.isKeyPressed('a')) {
+            if (browserOpen) {
+                if (browserSearchActive) {
+                    if (M5Cardputer.Keyboard.isKeyPressed(KEY_BACKSPACE)) {
+                        eraseBrowserSearchCharacter();
+                    } else if (M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
+                        openSelectedBrowserEntry();
+                    } else if (M5Cardputer.Keyboard.isKeyPressed('/') ||
+                               M5Cardputer.Keyboard.isKeyPressed('\\')) {
+                        endBrowserSearch();
+                    } else {
+                        for (char value : M5Cardputer.Keyboard.keysState().word) {
+                            appendBrowserSearchText(value);
+                        }
+                    }
+                } else if (M5Cardputer.Keyboard.isKeyPressed('f')) {
+                    browserOpen = false;
+                } else if (M5Cardputer.Keyboard.isKeyPressed('/') ||
+                           M5Cardputer.Keyboard.isKeyPressed('\\')) {
+                    beginBrowserSearch();
+                } else if (M5Cardputer.Keyboard.isKeyPressed('j') ||
+                           M5Cardputer.Keyboard.isKeyPressed('.')) {
+                    moveBrowserSelection(1);
+                } else if (M5Cardputer.Keyboard.isKeyPressed('k') ||
+                           M5Cardputer.Keyboard.isKeyPressed(';')) {
+                    moveBrowserSelection(-1);
+                } else if (M5Cardputer.Keyboard.isKeyPressed('l') ||
+                           M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
+                    openSelectedBrowserEntry();
+                } else if (M5Cardputer.Keyboard.isKeyPressed('h') ||
+                           M5Cardputer.Keyboard.isKeyPressed(KEY_BACKSPACE)) {
+                    navigateToParentDirectory();
+                }
+            } else if (M5Cardputer.Keyboard.isKeyPressed('/') ||
+                       M5Cardputer.Keyboard.isKeyPressed('\\')) {
+                browserOpen = true;
+                browserIndex = 0;
+                refreshBrowser();
+                beginBrowserSearch();
+            } else if (M5Cardputer.Keyboard.isKeyPressed('f')) {
+                browserOpen = true;
+                browserIndex = 0;
+                refreshBrowser();
+            } else if (M5Cardputer.Keyboard.isKeyPressed('a')) {
                 isPlaying = !isPlaying;
                 stoped = !stoped;
-            }
-
-            if (M5Cardputer.Keyboard.isKeyPressed('v')) {
+            } else if (M5Cardputer.Keyboard.isKeyPressed('v')) {
                 isPlaying = false;
                 volUp = true;
                 volume = volume + 5;
                 if (volume > 20) volume = 5;
-            } 
-
-            if (M5Cardputer.Keyboard.isKeyPressed('l')) {
+            } else if (M5Cardputer.Keyboard.isKeyPressed('l')) {
                 bri++; 
                 if (bri == 5) bri = 0;
                 M5Cardputer.Display.setBrightness(brightness[bri]);
-            }
-            
-            if (M5Cardputer.Keyboard.isKeyPressed('n')) {
+            } else if (M5Cardputer.Keyboard.isKeyPressed('n')) {
                 resetClock();
                 isPlaying = false;
                 textPos = 90;
                 n++;
                 if (n >= fileCount) n = 0;
                 nextS = 1;
-            } 
-
-            if (M5Cardputer.Keyboard.isKeyPressed('p')) {
+            } else if (M5Cardputer.Keyboard.isKeyPressed('p')) {
                 resetClock();
                 isPlaying = false;
                 textPos = 90;
                 n--;
                 if (n < 0) n = fileCount - 1;
                 nextS = 1;
-            } 
-
-            if (M5Cardputer.Keyboard.isKeyPressed(';')) {
+            } else if (M5Cardputer.Keyboard.isKeyPressed(';')) {
                 n--;
-                if (n >= fileCount)
-                    n = 0;
-            } 
-
-            if (M5Cardputer.Keyboard.isKeyPressed('.')) {
+                if (n < 0) n = fileCount - 1;
+            } else if (M5Cardputer.Keyboard.isKeyPressed('.')) {
                 n++;
-                if (n < 0) 
-                    n = fileCount - 1;
-            } 
-
-            if (M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
+                if (n >= fileCount) n = 0;
+            } else if (M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
                 resetClock();
                 stoped = false;
                 isPlaying = false;
                 textPos = 90;
                 nextS = 1;
-            } 
-
-            if (M5Cardputer.Keyboard.isKeyPressed('b')) {
+            } else if (M5Cardputer.Keyboard.isKeyPressed('b')) {
                 resetClock();
                 isPlaying = false;
                 textPos = 90;
@@ -559,30 +1118,34 @@ void listFiles(fs::FS &fs, const char *dirname, uint8_t levels) {
     }
     if (!root.isDirectory()) {
         Serial.println("Not a directory");
+        root.close();
         return;
     }
 
     File file = root.openNextFile();
     while (file && fileCount < MAX_FILES) {
+        String name = baseName(String(file.name()));
+        String fullPath = joinPath(dirname, name);
         if (file.isDirectory()) {
             Serial.print("DIR : ");
-            Serial.println(file.name());
+            Serial.println(fullPath);
             if (levels) {
-                listFiles(fs, file.name(), levels - 1);
+                listFiles(fs, fullPath.c_str(), levels - 1);
             }
         } else {
-            String filename = file.name();
+            String filename = name;
             filename.toLowerCase();
             if (filename.endsWith(".mp3")) {
                 Serial.print("FILE: ");
-                Serial.println(file.name());
-                audioFiles[fileCount] = "/" + String(file.name());
+                Serial.println(fullPath);
+                audioFiles[fileCount] = fullPath;
                 fileCount++;
             }
         }
         file = root.openNextFile();
     }
     
+    root.close();
     Serial.printf("Found %d MP3 files\n", fileCount);
 }
 

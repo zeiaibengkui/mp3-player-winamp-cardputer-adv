@@ -25,13 +25,15 @@ Install via Arduino IDE Library Manager:
 ### Step 2: Prepare SD Card
 
 1. Format SD card as **FAT32**
-2. Copy MP3 files to root directory:
+2. Copy MP3 files to the root directory or subfolders:
    ```
    /song1.mp3
    /song2.mp3
    /song3.mp3
    ```
 3. Insert SD card into Cardputer-Adv
+
+Chinese MP3 and folder names are supported as UTF-8.
 
 ### Step 3: Upload Code
 
@@ -49,9 +51,16 @@ After upload, the player will start automatically!
 - **A** - Play/Pause
 - **N** - Next track
 - **P** - Previous track  
+- **F** - Open the file browser
+- **/** or **\** - Open pinyin file search
 - **V** - Volume up (cycles: 5→10→15→20→5)
 - **L** - Brightness control
 - **B** - Random track
+
+The browser has parent, current-directory, and preview columns. Use **j/k** or
+**.**/**;** to move, **l/ENTER** to open, and **h/BACKSPACE** to go up. Search
+accepts filename text, full pinyin (`gequ`), or initials (`gq`). Press **ENTER**
+to open a result, **/** to cancel search, and **F** to close the browser.
 
 ## ⚠️ Troubleshooting
 
@@ -66,7 +75,8 @@ After upload, the player will start automatically!
 - Try different SD card
 
 ### Files not showing?
-- Only `.mp3` files in root directory
+- Only `.mp3` files are shown
+- Use **F** to browse folders
 - Maximum 100 files
 - Check file names (no spaces recommended)
 
