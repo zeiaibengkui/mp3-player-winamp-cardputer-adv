@@ -94,12 +94,16 @@ M5Cardputer.Power.getBatteryVoltage()  // Proper API
 **Added:** A dedicated browser opened with `F`
 
 - Shows parent directory, current directory, and selected-item preview columns
-- Uses `h/j/k/l` or `BACKSPACE`/`;`/`.` and `ENTER` for navigation
+- Uses `h/j/k/l` or `BACKSPACE`/`;`/`.` for navigation
+- `ENTER` adds the selected item without playing it
+- `SPACE` adds and immediately plays the selected MP3
+- `a` adds all MP3s in the current folder; `l` opens folders
 - Searches filenames, full pinyin, and pinyin initials via `/` or `\`
 - Preserves full file paths during recursive MP3 discovery
 - Renders Chinese folder and filename characters with `fonts::efontCN_10`
 - Uses UTF-8-safe width truncation to keep text inside the Winamp layout
 - Generates `pinyin_data.h` from `tools/generate_pinyin_data.py`
+- Starts with an empty playlist and does not play or scan automatically
 
 ## ✅ Preserved Features
 

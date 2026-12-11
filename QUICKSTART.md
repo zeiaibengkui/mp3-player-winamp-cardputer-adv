@@ -42,9 +42,11 @@ Chinese MP3 and folder names are supported as UTF-8.
 3. Select port (COM port of your device)
 4. Click **Upload** ⬆️
 
-### Step 4: Enjoy! 🎵
+### Step 4: Build a Playlist
 
-After upload, the player will start automatically!
+After upload, the playlist starts empty and no track auto-plays. Press **F** to
+browse, **ENTER** to add the selected item, **SPACE** to play it immediately,
+or **a** to add all MP3s in the current folder.
 
 ## 🎮 Basic Controls
 
@@ -58,9 +60,10 @@ After upload, the player will start automatically!
 - **B** - Random track
 
 The browser has parent, current-directory, and preview columns. Use **j/k** or
-**.**/**;** to move, **l/ENTER** to open, and **h/BACKSPACE** to go up. Search
-accepts filename text, full pinyin (`gequ`), or initials (`gq`). Press **ENTER**
-to open a result, **/** to cancel search, and **F** to close the browser.
+**.**/**;** to move, **l** to open a folder, and **h/BACKSPACE** to go up.
+**ENTER** adds the selection, **SPACE** plays it, and **a** adds all MP3s in
+the current folder. Search accepts filename text, full pinyin (`gequ`), or
+initials (`gq`). Press **/** to cancel search and **F** to close the browser.
 
 ## ⚠️ Troubleshooting
 

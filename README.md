@@ -27,6 +27,7 @@ Winamp-style MP3 player running on M5Stack Cardputer-Adv
 - ✅ **Yazi-style browser** - Parent, current-folder, and preview columns
 - ✅ **Pinyin search** - Open with `/` or `\`; match full pinyin or initials
 - ✅ **Chinese filenames** - UTF-8 folder and track names using M5GFX CJK font
+- ✅ **Manual playlist** - Start empty, add selected tracks, or add a folder
 - ✅ **Volume control** - 5 levels (0-20)
 - ✅ **Brightness control** - 5 levels
 - ✅ **Battery indicator**
@@ -72,10 +73,10 @@ Install via Arduino Library Manager:
 | `.` | Scroll down in list |
 
 The browser uses Yazi-style columns: parent directory, current directory, and
-preview. Use `j`/`k` (or `.`/`;`) to move, `l`/`ENTER` to open or play, and
-`h`/`BACKSPACE` to return to the parent. Press `/` or `\` to search by filename
-or pinyin; `gequ` and `gq` both match `歌曲.mp3`. Press `ENTER` to open the
-selected result, `/` to cancel search, and `F` to close the browser.
+preview. The playlist starts empty. Use `j`/`k` (or `.`/`;`) to move, `l` to
+open a folder, `ENTER` to add the selection, `SPACE` to play it immediately,
+and `a` to add every MP3 in the current folder. Press `/` or `\` to search by
+filename or pinyin; `gequ` and `gq` both match `歌曲.mp3`.
 
 ## 💾 SD Card Setup
 
@@ -90,7 +91,7 @@ selected result, `/` to cancel search, and `F` to close the browser.
 ```
 
 3. Insert SD card into Cardputer-Adv
-4. Power on - player starts automatically!
+4. Power on, press `F`, then build a playlist with `ENTER` or `a`.
 
 ## 🔧 Hardware Configuration
 
@@ -178,6 +179,8 @@ Same as original M5Mp3 project.
 - **Added:** Yazi-style three-column SD-card file manager
 - **Added:** Pinyin search by full spelling or initials via `/` and `\`
 - **Added:** Chinese UTF-8 filename and folder rendering
+- **Added:** Manual playlist mode with `ENTER`, `SPACE`, and folder add via `a`
+- **Changed:** Startup no longer scans the SD card or autoplays a track
 - **Changed:** Rotated the display 90° clockwise from the previous orientation
 - **Fixed:** Corrected list wraparound for `;` and `.` controls
 

@@ -43,7 +43,7 @@
 2. **Expected result:**
    - Screen lights up
    - Winamp interface appears
-   - File list displays on the left
+   - Playlist is empty and no track starts playing
 
 **If screen is black:**
 - Check brightness (press **L** key)
@@ -106,23 +106,26 @@ Test each key:
 | **V** | Volume increases (5→10→15→20→5) |
 | **L** | Brightness changes (5 levels) |
 | **B** | Random track |
-| **ENTER** | Track restarts |
+| **ENTER** (player) | Restart current track when playlist is non-empty |
 | **j** or **.** | Move browser selection down |
 | **k** or **;** | Move browser selection up |
 | **h** or **BACKSPACE** | Return to the parent folder |
-| **l** or **ENTER** | Open folder or play selection |
+| **l** | Open selected folder |
+| **ENTER** (browser) | Add selection to playlist |
+| **SPACE** (browser) | Add and immediately play selected MP3 |
+| **a** (browser) | Add all MP3s in the current folder |
 | **/** or **\\** | Start filename/pinyin search |
 
 ### Step 7: File Browser
 
-1. Press **F** to open the browser.
-2. Verify the parent, current-directory, and preview columns are visible.
-3. Verify folders use a `/` prefix and the preview updates as selection moves.
-4. Use **j/k** to move, then open a folder with **l** or **ENTER**.
-5. Verify the browser closes and the selected track starts playing.
-6. Verify **h** and **BACKSPACE** return to the parent directory.
-7. Press **/** or **\\**, enter `gequ` or `gq`, and verify `歌曲.mp3` is found.
-8. Press **ENTER** to open the result and **/** to cancel an active search.
+1. Confirm the playlist starts empty and no audio plays automatically.
+2. Press **F**; verify parent, current-directory, and preview columns appear.
+3. Select an MP3 and press **ENTER**; verify it is added but does not play.
+4. Reopen the browser, select another MP3, and press **SPACE**.
+5. Verify the browser closes and that track starts immediately.
+6. Use **a** to add all MP3s in the current folder without entering subfolders.
+7. Use **l** on a folder and **h/BACKSPACE** to navigate back.
+8. Search with `gequ` or `gq`, then add the result with **ENTER**.
 9. Verify Chinese names render correctly and the display is in landscape.
 10. Press **F** while the browser is open and verify the player view returns.
 

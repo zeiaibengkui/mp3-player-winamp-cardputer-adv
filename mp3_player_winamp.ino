@@ -127,8 +127,8 @@ int m = 0;
 int volume = 10;  // 0-21 (mapped to 0-255 for M5.Speaker)
 int bri = 0;
 int brightness[5] = {50, 100, 150, 200, 250};
-bool isPlaying = true;
-bool stoped = false;
+bool isPlaying = false;
+bool stoped = true;
 bool nextS = 0;
 bool volUp = 0;
 int g[14] = {0}; 
@@ -172,6 +172,7 @@ int browserCount = 0;
 int browserIndex = 0;
 int browserResultCount = 0;
 int parentCount = 0;
+String browserStatus;
 String browserPreviewLines[4];
 int browserPreviewLineCount = 0;
 
@@ -183,7 +184,6 @@ AudioOutputM5CardputerSpeaker* audioOut = nullptr;
 
 void Task_TFT(void *pvParameters);
 void Task_Audio(void *pvParameters);
-void listFiles(fs::FS &fs, const char *dirname, uint8_t levels);
 
 String baseName(const String& rawPath) {
     int slash = rawPath.lastIndexOf('/');
@@ -212,6 +212,31 @@ int findAudioFile(const String& path) {
         }
     }
     return -1;
+}
+
+bool isMp3File(const String& name) {
+    String lowerName = name;
+    lowerName.toLowerCase();
+    return lowerName.endsWith(".mp3");
+}
+
+int addAudioToPlaylist(const String& path) {
+    int existing = findAudioFile(path);
+    if (existing >= 0) {
+        return existing;
+    }
+    if (fileCount >= MAX_FILES) {
+        return -1;
+    }
+    audioFiles[fileCount] = path;
+    return fileCount++;
+}
+
+bool addNewAudioToPlaylist(const String& path) {
+    if (findAudioFile(path) >= 0) {
+        return false;
+    }
+    return addAudioToPlaylist(path) >= 0;
 }
 
 int utf8SequenceLength(uint8_t leadByte) {
@@ -427,6 +452,86 @@ int currentBrowserEntryCount() {
     return browserSearchActive ? browserResultCount : browserCount;
 }
 
+int addDirectoryTracksToPlaylist(const String& directoryPath) {
+    int added = 0;
+    File directory = SD.open(directoryPath.c_str());
+    if (!directory || !directory.isDirectory()) {
+        if (directory) {
+            directory.close();
+        }
+        return 0;
+    }
+
+    File file = directory.openNextFile();
+    while (file && fileCount < MAX_FILES) {
+        String name = baseName(String(file.name()));
+        String fullPath = joinPath(directoryPath, name);
+        if (file.isDirectory()) {
+            added += addDirectoryTracksToPlaylist(fullPath);
+        } else if (isMp3File(name) && addNewAudioToPlaylist(fullPath)) {
+            added++;
+        }
+        file = directory.openNextFile();
+    }
+    directory.close();
+    return added;
+}
+
+void addSelectedEntryToPlaylist() {
+    BrowserEntry* selected = currentBrowserEntry();
+    if (!selected) {
+        return;
+    }
+
+    int added = 0;
+    if (selected->isDirectory) {
+        added = addDirectoryTracksToPlaylist(selected->path);
+    } else if (addNewAudioToPlaylist(selected->path)) {
+        added = 1;
+    } else if (findAudioFile(selected->path) >= 0) {
+        browserStatus = "ALREADY IN LIST";
+        return;
+    }
+    browserStatus = added > 0 ? "ADDED " + String(added) :
+                    (fileCount >= MAX_FILES ? "LIST FULL" : "NO TRACKS");
+}
+
+void addCurrentDirectoryToPlaylist() {
+    int added = 0;
+    for (int i = 0; i < browserCount && fileCount < MAX_FILES; i++) {
+        if (!browserEntries[i].isDirectory &&
+            addNewAudioToPlaylist(browserEntries[i].path)) {
+            added++;
+        }
+    }
+    browserStatus = added > 0 ? "ADDED FOLDER " + String(added) :
+                    (fileCount >= MAX_FILES ? "LIST FULL" : "NO NEW TRACKS");
+}
+
+void playSelectedBrowserEntry() {
+    BrowserEntry* selected = currentBrowserEntry();
+    if (!selected || selected->isDirectory) {
+        browserStatus = selected ? "SELECT AN MP3" : "NO MATCH";
+        return;
+    }
+
+    int selectedFile = addAudioToPlaylist(selected->path);
+    if (selectedFile < 0) {
+        browserStatus = "LIST FULL";
+        return;
+    }
+
+    resetClock();
+    n = selectedFile;
+    stoped = false;
+    isPlaying = false;
+    textPos = 90;
+    nextS = true;
+    browserOpen = false;
+    browserSearchActive = false;
+    browserSearchQuery = "";
+}
+
 void refreshBrowserPreview() {
     browserPreviewLineCount = 0;
     BrowserEntry* entry = currentBrowserEntry();
@@ -482,6 +587,7 @@ void beginBrowserSearch() {
     browserSearchActive = true;
     browserSearchQuery = "";
     browserIndex = 0;
+    browserStatus = "";
     filterBrowserResults();
 }
 
@@ -541,6 +647,7 @@ void refreshBrowser() {
     browserResultCount = 0;
     browserSearchActive = false;
     browserSearchQuery = "";
+    browserStatus = "";
     refreshBrowserPreview();
 }
 
@@ -550,6 +657,7 @@ void moveBrowserSelection(int delta) {
         return;
     }
     browserIndex = (browserIndex + delta + count) % count;
+    browserStatus = "";
     refreshBrowserPreview();
 }
 
@@ -577,28 +685,7 @@ void openSelectedBrowserEntry() {
         refreshBrowser();
         return;
     }
-
-    int selectedFile = findAudioFile(entry.path);
-    if (selectedFile < 0 && fileCount < MAX_FILES) {
-        audioFiles[fileCount] = entry.path;
-        selectedFile = fileCount++;
-    }
-    if (selectedFile < 0) {
-        Serial.println("Playlist is full");
-        return;
-    }
-
-    resetClock();
-    n = selectedFile;
-    stoped = false;
-    isPlaying = false;
-    textPos = 90;
-    nextS = true;
-    browserOpen = false;
-    browserSearchActive = false;
-    browserSearchQuery = "";
-    Serial.print("Selected: ");
-    Serial.println(entry.path);
+    playSelectedBrowserEntry();
 }
 
 int findSelectedParentEntry() {
@@ -688,11 +775,15 @@ void drawBrowser() {
 
     sprite.drawFastHLine(0, 120, 240, grays[5]);
     sprite.setTextFont(0);
-    sprite.setTextColor(grays[8], BLACK);
-    if (browserSearchActive) {
-        sprite.drawString("TYPE  BS DELETE  ENT OPEN  / CANCEL", 8, 124);
+    if (browserStatus.length() > 0) {
+        sprite.setTextColor(YELLOW, BLACK);
+        sprite.drawString(browserStatus, 4, 124);
+    } else if (browserSearchActive) {
+        sprite.setTextColor(grays[8], BLACK);
+        sprite.drawString("TYPE  BS DEL  SPC PLAY  ENT ADD  / EXIT", 2, 124);
     } else {
-        sprite.drawString("H J K L  / SEARCH  F CLOSE", 26, 124);
+        sprite.setTextColor(grays[8], BLACK);
+        sprite.drawString("J/K  L OPEN  ENT ADD  SPC PLAY  A ALL", 5, 124);
     }
     sprite.pushSprite(0, 0);
 }
@@ -724,31 +815,12 @@ void setup() {
         while(1) delay(1000);
     }
     
-    listFiles(SD, "/", MAX_FILES);
-    
-    if (fileCount == 0) {
-        Serial.println("No MP3 files found!");
-        M5Cardputer.Display.fillScreen(BLACK);
-        M5Cardputer.Display.setTextColor(YELLOW);
-        M5Cardputer.Display.setCursor(10, 60);
-        M5Cardputer.Display.println("No MP3 files!");
-        while(1) delay(1000);
-    }
-
     // Initialize audio output
     M5Cardputer.Speaker.begin();
     uint8_t m5Volume = map(volume, 0, 21, 0, 255);
     M5Cardputer.Speaker.setVolume(m5Volume);
     audioOut = new AudioOutputM5CardputerSpeaker(&M5Cardputer.Speaker);
     audioOut->SetGain((float)volume / 21.0f);  // 0-21 -> 0.0-1.0
-    
-    // Initialize first file
-    if (fileCount > 0) {
-        audioFile = new AudioFileSourceSD(audioFiles[n].c_str());
-        audioId3 = new AudioFileSourceID3(audioFile);
-        audioMp3 = new AudioGeneratorMP3();
-        audioMp3->begin(audioId3, audioOut);
-    }
 
     // Initialize grayscale colors
     int co = 214;
@@ -782,9 +854,11 @@ void draw() {
 
         sprite.fillRect(129, 8, 5, 122, 0x0841);
 
-        sliderPos = map(n, 0, fileCount, 8, 110);
-        sprite.fillRect(129, sliderPos, 5, 20, grays[2]);
-        sprite.fillRect(131, sliderPos + 4, 1, 12, grays[16]);
+        if (fileCount > 1) {
+            sliderPos = map(n, 0, fileCount - 1, 8, 110);
+            sprite.fillRect(129, sliderPos, 5, 20, grays[2]);
+            sprite.fillRect(131, sliderPos + 4, 1, 12, grays[16]);
+        }
 
         sprite.fillRect(4, 2, 50, 2, ORANGE);
         sprite.fillRect(84, 2, 50, 2, ORANGE);
@@ -852,7 +926,11 @@ void draw() {
         sprite.setFont(&fonts::efontCN_10);
         sprite.setTextDatum(0);
 
-        if (n < 5) {
+        if (fileCount == 0) {
+            sprite.setTextColor(grays[8], BLACK);
+            sprite.drawString("LIST EMPTY", 36, 38);
+            sprite.drawString("F BROWSE", 40, 56);
+        } else if (n < 5) {
             for (int i = 0; i < 10; i++) {
                 if (i == n) sprite.setTextColor(WHITE, BLACK); 
                 else sprite.setTextColor(GREEN, BLACK); 
@@ -863,7 +941,7 @@ void draw() {
         }
 
         int yos = 0;
-        if (n >= 5) {
+        if (fileCount > 0 && n >= 5) {
             for (int i = n - 5; i < n - 5 + 10; i++) {
                 if (i == n) sprite.setTextColor(WHITE, BLACK); 
                 else sprite.setTextColor(GREEN, BLACK); 
@@ -956,8 +1034,10 @@ void Task_TFT(void *pvParameters) {
                 if (browserSearchActive) {
                     if (M5Cardputer.Keyboard.isKeyPressed(KEY_BACKSPACE)) {
                         eraseBrowserSearchCharacter();
+                    } else if (M5Cardputer.Keyboard.isKeyPressed(' ')) {
+                        playSelectedBrowserEntry();
                     } else if (M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
-                        openSelectedBrowserEntry();
+                        addSelectedEntryToPlaylist();
                     } else if (M5Cardputer.Keyboard.isKeyPressed('/') ||
                                M5Cardputer.Keyboard.isKeyPressed('\\')) {
                         endBrowserSearch();
@@ -977,9 +1057,14 @@ void Task_TFT(void *pvParameters) {
                 } else if (M5Cardputer.Keyboard.isKeyPressed('k') ||
                            M5Cardputer.Keyboard.isKeyPressed(';')) {
                     moveBrowserSelection(-1);
-                } else if (M5Cardputer.Keyboard.isKeyPressed('l') ||
-                           M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
+                } else if (M5Cardputer.Keyboard.isKeyPressed('l')) {
                     openSelectedBrowserEntry();
+                } else if (M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
+                    addSelectedEntryToPlaylist();
+                } else if (M5Cardputer.Keyboard.isKeyPressed(' ')) {
+                    playSelectedBrowserEntry();
+                } else if (M5Cardputer.Keyboard.isKeyPressed('a')) {
+                    addCurrentDirectoryToPlaylist();
                 } else if (M5Cardputer.Keyboard.isKeyPressed('h') ||
                            M5Cardputer.Keyboard.isKeyPressed(KEY_BACKSPACE)) {
                     navigateToParentDirectory();
@@ -995,8 +1080,18 @@ void Task_TFT(void *pvParameters) {
                 browserIndex = 0;
                 refreshBrowser();
             } else if (M5Cardputer.Keyboard.isKeyPressed('a')) {
-                isPlaying = !isPlaying;
-                stoped = !stoped;
+                if (fileCount > 0) {
+                    if (!audioMp3) {
+                        resetClock();
+                        stoped = false;
+                        isPlaying = false;
+                        textPos = 90;
+                        nextS = true;
+                    } else {
+                        isPlaying = !isPlaying;
+                        stoped = !stoped;
+                    }
+                }
             } else if (M5Cardputer.Keyboard.isKeyPressed('v')) {
                 isPlaying = false;
                 volUp = true;
@@ -1007,37 +1102,49 @@ void Task_TFT(void *pvParameters) {
                 if (bri == 5) bri = 0;
                 M5Cardputer.Display.setBrightness(brightness[bri]);
             } else if (M5Cardputer.Keyboard.isKeyPressed('n')) {
-                resetClock();
-                isPlaying = false;
-                textPos = 90;
-                n++;
-                if (n >= fileCount) n = 0;
-                nextS = 1;
+                if (fileCount > 0) {
+                    resetClock();
+                    isPlaying = false;
+                    textPos = 90;
+                    n++;
+                    if (n >= fileCount) n = 0;
+                    nextS = 1;
+                }
             } else if (M5Cardputer.Keyboard.isKeyPressed('p')) {
-                resetClock();
-                isPlaying = false;
-                textPos = 90;
-                n--;
-                if (n < 0) n = fileCount - 1;
-                nextS = 1;
+                if (fileCount > 0) {
+                    resetClock();
+                    isPlaying = false;
+                    textPos = 90;
+                    n--;
+                    if (n < 0) n = fileCount - 1;
+                    nextS = 1;
+                }
             } else if (M5Cardputer.Keyboard.isKeyPressed(';')) {
-                n--;
-                if (n < 0) n = fileCount - 1;
+                if (fileCount > 0) {
+                    n--;
+                    if (n < 0) n = fileCount - 1;
+                }
             } else if (M5Cardputer.Keyboard.isKeyPressed('.')) {
-                n++;
-                if (n >= fileCount) n = 0;
+                if (fileCount > 0) {
+                    n++;
+                    if (n >= fileCount) n = 0;
+                }
             } else if (M5Cardputer.Keyboard.isKeyPressed(KEY_ENTER)) {
-                resetClock();
-                stoped = false;
-                isPlaying = false;
-                textPos = 90;
-                nextS = 1;
+                if (fileCount > 0) {
+                    resetClock();
+                    stoped = false;
+                    isPlaying = false;
+                    textPos = 90;
+                    nextS = 1;
+                }
             } else if (M5Cardputer.Keyboard.isKeyPressed('b')) {
-                resetClock();
-                isPlaying = false;
-                textPos = 90;
-                n = random(0, fileCount);
-                nextS = 1;
+                if (fileCount > 0) {
+                    resetClock();
+                    isPlaying = false;
+                    textPos = 90;
+                    n = random(0, fileCount);
+                    nextS = 1;
+                }
             } 
         }
         draw();  
